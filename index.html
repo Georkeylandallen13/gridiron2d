@@ -52,7 +52,7 @@ canvas{display:block;width:100%;height:100%}
 <div id="bar"><div class="btn pri" id="snap">SNAP</div><div class="btn" id="aud">AUDIBLE</div></div>
 <div id="msg"></div>
 <div id="menu">
-  <h1>GRIDIRON</h1><p>2D FOOTBALL <span style="opacity:.55;font-weight:600">· build MOD2</span></p>
+  <h1>GRIDIRON</h1><p>2D FOOTBALL <span style="opacity:.55;font-weight:600">· build MOD3</span></p>
   <div class="col" id="main">
     <div class="btn pri" data-a="season">SEASON</div>
     <div class="btn" data-a="exhi">EXHIBITION</div>
@@ -399,7 +399,7 @@ function routesAI(dt){
       if (m){ e.tx = m.x + 1.1; e.ty = m.y; }
     } else if (e.role==='ol'){
       const d = G.ents.filter(o=>o.role==='dl')[e.block];
-      if (d){ e.tx = d.x - 1.2; e.ty = d.y; }
+      if (d){ e.tx = clamp(d.x - 1.2, G.los - 1.6, G.los + 0.6); e.ty = d.y; }
     }
   }
 }
@@ -486,8 +486,7 @@ function stepSim(dt){
     const c = carrier();
     if (c){
       if (G.drag) stepEnt(c, dt, G.drag.x, G.drag.y, true);
-      else if (G.carrier==='qb' && G.ball.mode==='held') stepEnt(c, dt, c.x, c.y, true);
-      else stepEnt(c, dt, c.x + 3, c.y, true);
+      else stepEnt(c, dt, c.x, c.y, true);
     }
     const qb = E('qb');
     if (qb && G.ball.mode==='held' && G.carrier==='qb' && !G.drag && G.play.wrs){
