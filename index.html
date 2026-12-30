@@ -183,34 +183,59 @@ cv.addEventListener('pointerdown', ev=>{
       const d = Math.hypot(e.x-p.x, e.y-p.y);
       if (d<bd){ bd=d; best=e; }
     });
-    if (best && bd < 12) { throwTo(best); return; }
+    if (best && bd < 12) {
+      // tap a man to start aiming: the arc is yours to move
+      G.aim = { key: best.key, arc: G.lastArc||0.45 };
+      return;
+    }
   }
   G.drag = { x:p.x, y:p.y };
 });
 cv.addEventListener('pointermove', ev=>{
-  if (!G.drag || G.phase!=='live') return;
   const r = cv.getBoundingClientRect();
+  if (G.aim){
+    // drag up for a lob, down for a rope
+    G.aim.dy = (G.aim.y0!=null) ? (G.aim.y0 - (ev.clientY-r.top)) : 0;
+    G.aim.arc = clamp((G.aim.arc0||0.45) + G.aim.dy/220, 0.05, 1);
+    return;
+  }
+  if (!G.drag || G.phase!=='live') return;
   const p = fieldFromScreen(ev.clientX-r.left, ev.clientY-r.top);
   G.drag.x = p.x; G.drag.y = p.y;
 });
-cv.addEventListener('pointerup', ()=>{ G.drag=null; });
-cv.addEventListener('pointercancel', ()=>{ G.drag=null; });
+cv.addEventListener('pointerup', ev=>{
+  if (G.aim){
+    const r = cv.getBoundingClientRect();
+    if (G.aim.y0==null) G.aim.y0 = ev.clientY-r.top;
+    const hold = G.aim.t0 ? (performance.now()-G.aim.t0) : 0;
+    const tgt = E(G.aim.key);
+    const arc = G.aim.arc;
+    G.lastArc = arc;
+    G.aim = null;
+    if (tgt) throwTo(tgt, arc);
+    return;
+  }
+  G.drag=null;
+});
+cv.addEventListener('pointercancel', ()=>{ G.aim=null; G.drag=null; });
 
-function throwTo(tgt){
+function throwTo(tgt, arcIn){
+  const arc = clamp(arcIn==null?0.45:arcIn, 0.05, 1);
   const qb = E('qb'); if (!qb) return;
   const d = Math.hypot(tgt.x-qb.x, tgt.y-qb.y);
   const press = Math.max(0, 2.6 - nearestOpp(qb));   // 0 clear ... 2.6 in his lap
   const arms = nearestOpp(qb);   // kept for the readout
   const armErr = (Math.random()-0.5)*(0.34 + press*0.34)*(1-U('arm')*0.1);
   const q = clamp(1 - Math.abs(armErr)*1.7, 0, 1);
-  const dur0 = clamp(0.45 + d*0.03, 0.45, 1.35);
+  const dur0 = clamp(0.42 + d*0.028 + arc*0.62, 0.42, 1.85);
   const spread = (1-q)*1.8 + 0.35;
   const lead = dur0*0.6;
   G.ball.mode='flight'; G.ball.swatted=false;
   G.ball.from = { x:qb.x, y:qb.y };
   G.ball.to = { x: tgt.x + tgt.vx*lead + rnd(-spread,spread), y: clamp(tgt.y + tgt.vy*lead + rnd(-spread,spread), 2, FW-2) };
   G.ball.target = tgt.key; G.ball.t = 0; G.ball.q = q; G.ball.press = press;
-  G.ball.dur = clamp(0.45 + d*0.03, 0.45, 1.35);
+  G.ball.arc = arc;
+  G.ball.dur = dur0;
   G.carrier = null; G.drag = null;
   sndThrow();
 }
@@ -240,7 +265,7 @@ function resolveCatch(){
 
 function startPlay(){
   if (G.clock<=0) return endGame();
-  G.phase='pre';
+  G.phase='pre'; G.aim=null;
   const book = PLAYBOOK[G.cats];
   G.play = book.find(p=>p.n===G.playName) || book[0];
   align();
@@ -461,12 +486,14 @@ function stepSim(dt){
       const t = Math.min(1, G.ball.t/G.ball.dur);
       G.ball.x = G.ball.from.x + (G.ball.to.x-G.ball.from.x)*t;
       G.ball.y = G.ball.from.y + (G.ball.to.y-G.ball.from.y)*t;
-      G.ball.z = Math.sin(t*Math.PI)*(1.1 + G.ball.dur*1.2);
+      G.ball.z = Math.sin(t*Math.PI)*(0.6 + (G.ball.arc||0.45)*3.4 + G.ball.dur*0.6);
       // a body in the flight lane can bat it down or take it
       if (!G.ball.swatted && t>0.25 && t<0.92){
         for (const o of G.ents){
           if (o.team!=='opp') continue;
-          if (Math.hypot(o.x-G.ball.x, o.y-G.ball.y) < 0.95){
+          const reach = 0.95 + (1-(G.ball.arc||0.45))*0.5;
+          if (G.ball.z > 2.6) continue;
+          if (Math.hypot(o.x-G.ball.x, o.y-G.ball.y) < reach){
             G.ball.swatted = true;
             const pick = Math.random() < 0.3;
             if (pick){ sndCatch(); flash('INTERCEPTED'); G.ball.mode='dead'; G.down=5; endPlay(o.x,false); }
@@ -554,65 +581,366 @@ function colOf(team,ch){
   return null;
 }
 
-function drawSprite(X,Y,team,h,frame){
-  const map = frame ? SPR_RUN : SPR_STAND;
-  const rows = map.length, cols = map[0].length;
-  const u = h/rows;
-  const left = X - (cols/2)*u, topY = Y - rows*u;
-  // shadow
-  g.fillStyle='rgba(0,0,0,.32)';
+// ---------- modern shading helpers ----------
+const _SHC = {};
+function _hexOf(col){
+  if (col && col.charAt(0)==='#'){
+    const hx = col.length===4 ? col.charAt(1)+col.charAt(1)+col.charAt(2)+col.charAt(2)+col.charAt(3)+col.charAt(3) : col.slice(1,7);
+    return [parseInt(hx.substr(0,2),16)||0, parseInt(hx.substr(2,2),16)||0, parseInt(hx.substr(4,2),16)||0];
+  }
+  return [128,128,128];
+}
+function sh(col, amt){
+  const k = col + '|' + amt;
+  if (_SHC[k]) return _SHC[k];
+  const c = _hexOf(col);
+  const f = x => Math.max(0, Math.min(255, Math.round(amt>0 ? x + (255-x)*amt : x*(1+amt))));
+  const out = 'rgb(' + f(c[0]) + ',' + f(c[1]) + ',' + f(c[2]) + ')';
+  _SHC[k] = out; return out;
+}
+function _lum(c){ const v=_hexOf(c); return (0.299*v[0] + 0.587*v[1] + 0.114*v[2])/255; }
+function sprNumber(e){
+  if (e.num) return String(e.num);
+  let h = 7;
+  const k = String(e.key||'x');
+  for (let i=0;i<k.length;i++) h = (h*31 + k.charCodeAt(i)) >>> 0;
+  return String(11 + (h % 87));
+}
+
+// fully vector player: rounded forms, gradient shell, top rim light, soft shadow
+function drawSprite(X,Y,team,h,frame,num){
+  const pal = team==='me' ? OFF : DEF;
+  const P = (k,d)=> pal[k] || d;
+  const H = Math.max(11, h);
+  const J = P('j','#f2f4ef'), PANT = P('p','#e9edf2'), SKIN = P('k','#c98b57');
+  const HELM = P('h', J);
+  let NUM = P('n','#ffffff');
+  const lightJersey = _lum(J) > 0.60;
+  if (lightJersey && _lum(NUM) > 0.42) NUM = '#16233d';
+  const DARK = lightJersey ? sh(J, -.62) : sh(J, .22);
+  const INKC = 'rgba(9,13,17,.55)';
+  const ph = frame ? 1 : 0;
+
+  // proportions: long legs, mid torso, small modern helmet
+  const ankY = -H*0.038, kneeY = -H*0.258, hipY = -H*0.512;
+  const waistY = -H*0.566, shY = -H*0.704, neckY = -H*0.766;
+  const shW = H*0.216, waistW = H*0.128;
+  const headR = H*0.096, headY = -H*0.893;
+
+  g.save();
+  g.translate(X, Y);
+  g.scale(1, 0.955);
+
+  // soft contact shadow: tight core + broad falloff
+  let sg = g.createRadialGradient(0, -H*0.004, H*0.01, 0, -H*0.004, H*0.28);
+  sg.addColorStop(0, 'rgba(0,0,0,.52)'); sg.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = sg;
+  g.beginPath(); g.ellipse(0, -H*0.004, H*0.28, H*0.062, 0, 0, 7); g.fill();
+  sg = g.createRadialGradient(0, H*0.004, H*0.02, 0, H*0.004, H*0.46);
+  sg.addColorStop(0, 'rgba(0,0,0,.24)'); sg.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = sg;
+  g.beginPath(); g.ellipse(0, H*0.004, H*0.46, H*0.115, 0, 0, 7); g.fill();
+
+  // tapered limb: dark edge under a cross-axis gradient, rounder at the joint
+  const seg = (x1,y1,w1,x2,y2,w2,col,dim) => {
+    g.lineCap = 'round';
+    g.strokeStyle = INKC;
+    g.lineWidth = Math.max(1, H*0.018);
+    g.beginPath(); g.moveTo(x1,y1); g.lineTo(x2,y2); g.stroke();
+    const lg = g.createLinearGradient(x1 - w1*0.75, y1, x1 + w1*0.75, y2);
+    lg.addColorStop(0, sh(col, .34 - dim));
+    lg.addColorStop(0.42, sh(col, -dim));
+    lg.addColorStop(1, sh(col, -.40 - dim));
+    g.strokeStyle = lg;
+    for (let i=0;i<3;i++){
+      const t = i/2.99, wd = w1 + (w2-w1)*t;
+      g.lineWidth = wd;
+      g.beginPath();
+      g.moveTo(x1 + (x2-x1)*t, y1 + (y2-y1)*t);
+      g.lineTo(x1 + (x2-x1)*(t+0.34 > 1 ? 1 : t+0.34), y1 + (y2-y1)*(t+0.34));
+      g.stroke();
+    }
+  };
+  const shoe = (x, y, dir, dim) => {
+    // sock
+    g.fillStyle = sh('#f3f5ee', -dim*0.5);
+    g.beginPath(); g.ellipse(x, y - H*0.036, H*0.036, H*0.029, 0, 0, 7); g.fill();
+    // shoe body: heel low, toe raised
+    const lg = g.createLinearGradient(0, y - H*0.030, 0, y + H*0.012);
+    lg.addColorStop(0, sh('#39424c', -dim*0.5));
+    lg.addColorStop(1, sh('#12181e', -dim*0.3));
+    g.fillStyle = lg;
+    g.beginPath();
+    g.moveTo(x - dir*H*0.040, y - H*0.022);
+    g.quadraticCurveTo(x + dir*H*0.010, y - H*0.036, x + dir*H*0.050, y - H*0.032);
+    g.quadraticCurveTo(x + dir*H*0.074, y - H*0.030, x + dir*H*0.070, y - H*0.004);
+    g.quadraticCurveTo(x + dir*H*0.046, y + H*0.014, x + dir*H*0.004, y + H*0.014);
+    g.quadraticCurveTo(x - dir*H*0.036, y + H*0.014, x - dir*H*0.040, y - H*0.022);
+    g.closePath(); g.fill();
+    // sole + laces highlight
+    g.strokeStyle = 'rgba(232,238,242,.55)';
+    g.lineWidth = Math.max(1, H*0.008);
+    g.beginPath(); g.moveTo(x - dir*H*0.026, y + H*0.010);
+    g.quadraticCurveTo(x + dir*H*0.020, y + H*0.014, x + dir*H*0.052, y - H*0.002); g.stroke();
+    g.fillStyle = 'rgba(255,255,255,.34)';
+    g.beginPath(); g.ellipse(x + dir*H*0.010, y - H*0.022, H*0.026, H*0.006, 0, 0, 7); g.fill();
+  };
+  const leg = (hipX, kneeX, ankX, dim) => {
+    seg(hipX, hipY, H*0.099, kneeX, kneeY, H*0.083, PANT, dim);
+    seg(kneeX, kneeY, H*0.083, ankX, ankY - H*0.026, H*0.064, PANT, dim + 0.05);
+    g.fillStyle = 'rgba(255,255,255,.12)';
+    g.beginPath(); g.ellipse(kneeX, kneeY, H*0.026, H*0.044, 0, 0, 7); g.fill();
+    shoe(ankX, ankY, ankX >= hipX ? 1 : -1, dim);
+  };
+  const arm = (sx, sy, ex, ey, hx, hy, dim) => {
+    seg(sx, sy, H*0.086, ex, ey, H*0.074, SKIN, dim);
+    seg(ex, ey, H*0.074, hx, hy, H*0.064, SKIN, dim + 0.06);
+    g.fillStyle = sh('#2f383f', -dim*0.45);
+    g.beginPath(); g.ellipse(hx, hy + H*0.004, H*0.040, H*0.036, 0, 0, 7); g.fill();
+    g.fillStyle = 'rgba(255,255,255,.18)';
+    g.beginPath(); g.ellipse(hx - H*0.010, hy - H*0.012, H*0.017, H*0.013, 0, 0, 7); g.fill();
+  };
+
+  const sw = ph ? 1 : 0;
+  const kneeR =  H*0.070 + (sw ?  H*0.030 : -H*0.010);
+  const ankR  =  H*0.066 + (sw ?  H*0.056 : -H*0.020);
+  const kneeL = -H*0.070 + (sw ? -H*0.024 :  H*0.010);
+  const ankL  = -H*0.066 + (sw ? -H*0.052 :  H*0.018);
+
+  // ---- far side limbs (dimmed)
+  leg(H*0.058, kneeR, ankR, 0.16);
+  arm(H*0.176, shY + H*0.070, H*0.214 + (sw?H*0.014:-H*0.008), shY + H*0.176,
+      H*0.200 + (sw?H*0.028:-H*0.012), waistY + H*0.128, 0.17);
+
+  // ---- torso with shoulder pad shelf
+  const torsoPath = () => {
+    g.beginPath();
+    g.moveTo(-waistW, waistY);
+    g.bezierCurveTo(-waistW*1.34, waistY - H*0.016, -shW*0.90, shY + H*0.130, -shW*0.98, shY + H*0.052);
+    g.quadraticCurveTo(-shW*1.05, shY - H*0.038, -shW*0.56, neckY - H*0.004);
+    g.quadraticCurveTo(0, neckY - H*0.036, shW*0.56, neckY - H*0.004);
+    g.quadraticCurveTo(shW*1.05, shY - H*0.038, shW*0.98, shY + H*0.052);
+    g.bezierCurveTo(shW*0.90, shY + H*0.130, waistW*1.34, waistY - H*0.016, waistW, waistY);
+    g.quadraticCurveTo(0, waistY + H*0.046, -waistW, waistY);
+    g.closePath();
+  };
+  torsoPath();
+  const jg = g.createLinearGradient(-shW*0.8, neckY, shW*0.9, waistY + H*0.02);
+  jg.addColorStop(0, sh(J, .34));
+  jg.addColorStop(0.36, J);
+  jg.addColorStop(0.76, sh(J, -.20));
+  jg.addColorStop(1, sh(J, -.40));
+  g.fillStyle = jg; g.fill();
+
+  g.save();
+  torsoPath(); g.clip();
+  const side = g.createLinearGradient(-shW, 0, shW, 0);
+  side.addColorStop(0, 'rgba(255,255,255,.14)');
+  side.addColorStop(0.48, 'rgba(0,0,0,0)');
+  side.addColorStop(1, 'rgba(0,0,0,.30)');
+  g.fillStyle = side; g.fillRect(-shW*1.9, neckY - H*0.10, shW*3.8, H*0.42);
+  const shelf = g.createLinearGradient(0, neckY - H*0.03, 0, shY + H*0.080);
+  shelf.addColorStop(0, 'rgba(255,255,255,.46)');
+  shelf.addColorStop(0.50, 'rgba(255,255,255,.10)');
+  shelf.addColorStop(1, 'rgba(0,0,0,.12)');
+  g.fillStyle = shelf; g.fillRect(-shW*1.9, neckY - H*0.10, shW*3.8, H*0.42);
+  // pad seams + collar
+  g.strokeStyle = 'rgba(0,0,0,.18)';
+  g.lineWidth = Math.max(1, H*0.012);
+  for (const s of [-1,1]){
+    g.beginPath();
+    g.moveTo(s*shW*0.46, neckY + H*0.014);
+    g.quadraticCurveTo(s*shW*0.90, shY + H*0.028, s*shW*0.58, shY + H*0.128);
+    g.stroke();
+  }
+  g.fillStyle = 'rgba(0,0,0,.15)';
+  g.fillRect(-shW, waistY - H*0.012, shW*2, H*0.026);
+  g.restore();
+
+  // collar
+  g.fillStyle = DARK;
   g.beginPath();
-  g.ellipse(X, Y-u*0.25, cols*0.42*u, u*0.62, 0, 0, 7);
-  g.fill();
-  for (let r=0;r<map.length;r++){
-    const row = map[r];
-    for (let c=0;c<row.length;c++){
-      const ch = row[c]; if (ch==='.') continue;
-      const col = colOf(team,ch); if (!col) continue;
-      g.fillStyle = col;
-      g.fillRect(Math.round(left + c*u), Math.round(topY + r*u), Math.ceil(u), Math.ceil(u));
+  g.moveTo(-H*0.062, neckY - H*0.006);
+  g.quadraticCurveTo(0, neckY + H*0.030, H*0.062, neckY - H*0.006);
+  g.quadraticCurveTo(0, neckY - H*0.028, -H*0.062, neckY - H*0.006);
+  g.closePath(); g.fill();
+
+  torsoPath();
+  g.strokeStyle = INKC; g.lineWidth = Math.max(1, H*0.023); g.stroke();
+  const rim = g.createLinearGradient(-shW*0.85, neckY - H*0.03, shW*0.45, waistY);
+  rim.addColorStop(0, 'rgba(255,255,255,.78)');
+  rim.addColorStop(0.42, 'rgba(255,255,255,.16)');
+  rim.addColorStop(1, 'rgba(255,255,255,0)');
+  g.strokeStyle = rim; g.lineWidth = Math.max(1, H*0.028); g.stroke();
+
+  // ---- number
+  const ntxt = num || '1';
+  const nfs = Math.max(6, Math.round(H*0.200));
+  g.font = '900 ' + nfs + 'px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+  const ny = -H*0.618;
+  const nKey = lightJersey ? 'rgba(255,255,255,.55)' : 'rgba(10,14,18,.55)';
+  g.strokeStyle = nKey; g.lineWidth = Math.max(1, H*0.020);
+  g.strokeText(ntxt, H*0.009, ny + H*0.012);
+  g.fillStyle = lightJersey ? 'rgba(255,255,255,.35)' : 'rgba(0,0,0,.32)';
+  g.fillText(ntxt, H*0.009, ny + H*0.010);
+  g.strokeStyle = nKey;
+  g.strokeText(ntxt, 0, ny);
+  g.fillStyle = NUM;
+  g.fillText(ntxt, 0, ny);
+
+  // ---- near side limbs (bright)
+  leg(-H*0.058, kneeL, ankL, 0.02);
+  arm(-H*0.176, shY + H*0.070, -H*0.214 - (sw?H*0.012:-H*0.006), shY + H*0.178,
+      -H*0.198 - (sw?H*0.020:H*0.010), waistY + H*0.132, 0.04);
+
+  // deltoid + sleeve cap: ties each arm into the pad shelf
+  for (const s of [-1,1]){
+    const base = s<0 ? -0.02 : 0.16;
+    const sx = s*H*0.190;
+    // deltoid bulge under the pad edge
+    const dg = g.createRadialGradient(sx - s*H*0.020, shY + H*0.040, H*0.008, sx, shY + H*0.062, H*0.070);
+    dg.addColorStop(0, sh(J, .26 - base));
+    dg.addColorStop(0.62, sh(J, -base));
+    dg.addColorStop(1, sh(J, -.30 - base));
+    g.fillStyle = dg;
+    g.beginPath(); g.ellipse(sx, shY + H*0.058, H*0.050, H*0.046, 0, 0, 7); g.fill();
+    g.strokeStyle = 'rgba(9,13,17,.28)'; g.lineWidth = Math.max(1, H*0.012); g.stroke();
+    // sleeve hem over the upper arm
+    g.strokeStyle = 'rgba(9,13,17,.22)';
+    g.lineWidth = Math.max(1, H*0.010);
+    g.beginPath();
+    g.moveTo(sx - s*H*0.030, shY + H*0.104);
+    g.quadraticCurveTo(sx, shY + H*0.122, sx + s*H*0.030, shY + H*0.102);
+    g.stroke();
+    if (s<0){
+      g.fillStyle = 'rgba(255,255,255,.28)';
+      g.beginPath(); g.ellipse(sx - H*0.012, shY + H*0.042, H*0.024, H*0.013, -.4, 0, 7); g.fill();
     }
   }
+
+  // ---- neck
+  g.fillStyle = sh(SKIN, -.30);
+  g.beginPath();
+  g.moveTo(-H*0.054, neckY + H*0.016);
+  g.lineTo(H*0.054, neckY + H*0.016);
+  g.lineTo(H*0.040, neckY - H*0.030);
+  g.lineTo(-H*0.040, neckY - H*0.030);
+  g.closePath(); g.fill();
+
+  // ---- helmet
+  const helmPath = () => {
+    g.beginPath();
+    g.moveTo(-headR*0.99, headY + headR*0.12);
+    g.arc(0, headY, headR, Math.PI*0.99, Math.PI*2.01, false);
+    g.bezierCurveTo(headR*1.02, headY + headR*0.74, headR*0.60, headY + headR*0.96, 0, headY + headR*0.96);
+    g.bezierCurveTo(-headR*0.60, headY + headR*0.96, -headR*1.02, headY + headR*0.74, -headR*0.99, headY + headR*0.12);
+    g.closePath();
+  };
+  helmPath();
+  const hg = g.createRadialGradient(-headR*0.38, headY - headR*0.56, headR*0.08, 0, headY + headR*0.12, headR*1.55);
+  hg.addColorStop(0, sh(HELM, .52));
+  hg.addColorStop(0.38, HELM);
+  hg.addColorStop(0.80, sh(HELM, -.34));
+  hg.addColorStop(1, sh(HELM, -.58));
+  g.fillStyle = hg; g.fill();
+
+  // curved facemask
+  g.lineCap = 'round';
+  g.strokeStyle = 'rgba(9,13,17,.55)';
+  g.lineWidth = Math.max(1.3, headR*0.22);
+  g.beginPath(); g.moveTo(headR*0.52, headY + headR*0.04);
+  g.quadraticCurveTo(headR*1.42, headY + headR*0.18, headR*1.14, headY + headR*0.66); g.stroke();
+  g.beginPath(); g.moveTo(headR*0.42, headY + headR*0.54);
+  g.quadraticCurveTo(headR*1.04, headY + headR*0.50, headR*1.16, headY + headR*0.64); g.stroke();
+  g.strokeStyle = 'rgba(238,244,250,.96)';
+  g.lineWidth = Math.max(1, headR*0.15);
+  g.beginPath(); g.moveTo(headR*0.50, headY + headR*0.02);
+  g.quadraticCurveTo(headR*1.38, headY + headR*0.18, headR*1.10, headY + headR*0.64); g.stroke();
+  g.beginPath(); g.moveTo(headR*0.40, headY + headR*0.52);
+  g.quadraticCurveTo(headR*1.02, headY + headR*0.48, headR*1.12, headY + headR*0.62); g.stroke();
+  g.beginPath(); g.moveTo(headR*0.92, headY + headR*0.10);
+  g.lineTo(headR*0.99, headY + headR*0.46); g.stroke();
+
+  // shell outline, crown stripe, specular
+  helmPath();
+  g.strokeStyle = INKC; g.lineWidth = Math.max(1, H*0.021); g.stroke();
+  g.strokeStyle = lightJersey ? 'rgba(20,26,32,.30)' : 'rgba(255,255,255,.30)';
+  g.lineWidth = Math.max(1, headR*0.24);
+  g.beginPath(); g.moveTo(-headR*0.90, headY - headR*0.30);
+  g.quadraticCurveTo(0, headY - headR*1.16, headR*0.88, headY - headR*0.42); g.stroke();
+  g.fillStyle = 'rgba(255,255,255,.42)';
+  g.beginPath(); g.ellipse(-headR*0.34, headY - headR*0.54, headR*0.36, headR*0.17, -0.55, 0, 7); g.fill();
+  g.fillStyle = 'rgba(255,255,255,.92)';
+  g.beginPath(); g.ellipse(-headR*0.44, headY - headR*0.58, headR*0.13, headR*0.066, -0.55, 0, 7); g.fill();
+  // earhole
+  g.fillStyle = 'rgba(0,0,0,.16)';
+  g.beginPath(); g.ellipse(-headR*0.10, headY + headR*0.36, headR*0.16, headR*0.11, 0, 0, 7); g.fill();
+
+  g.restore();
 }
 
 // ---------- crowd / stands ----------
 const CROWD_COLS = ['#1d3a6e','#2b4f8a','#f47b20','#e8ecdf','#c8a02a','#4a6fa5','#d9dde0','#20315c','#1a2c52'];
 function drawCrowd(x0,y0,w,h){
   const standsH = Math.round(h*0.62);
-  g.fillStyle='#0a0e12'; g.fillRect(x0,y0,w,h);
+  const bg = g.createLinearGradient(0, y0, 0, y0+standsH);
+  bg.addColorStop(0,'#070b0f'); bg.addColorStop(0.55,'#0d141b'); bg.addColorStop(1,'#121a22');
+  g.fillStyle=bg; g.fillRect(x0,y0,w,h);
   const cell = Math.max(3, Math.round(standsH/5));
   const rows = Math.ceil(standsH/cell)+1, cols = Math.ceil(w/cell)+1;
+  const rad = cell*0.46;
   for (let r=0;r<rows;r++){
-    // each row leans to one team colour, like a real crowd block
     const base = r%2 ? 1 : 0;
     for (let c=0;c<cols;c++){
-      if (c%14===0) continue;                       // aisle
+      if (c%14===0) continue;
       const n = ((r*137 + c*89) * 2654435761 >>> 0) % 100;
       if (n < 18) continue;
       const col = n < 46
         ? (base ? '#1d3a6e' : '#253f74')
         : (n < 62 ? '#e8ecdf' : (n < 76 ? '#f47b20' : CROWD_COLS[(r*3 + c*5) % CROWD_COLS.length]));
+      const cx = x0 + c*cell + cell*0.5, cy = y0 + r*cell + cell*0.52;
       g.fillStyle = col;
-      g.fillRect(x0 + c*cell + (r%2?1:0), y0 + r*cell, cell-1, cell-1);
-      if (n > 88){ g.fillStyle='#e9a878'; g.fillRect(x0 + c*cell + Math.round(cell*0.25), y0 + r*cell, Math.max(1,Math.round(cell*0.35)), Math.max(1,Math.round(cell*0.4))); }
+      g.beginPath(); g.arc(cx, cy, rad, 0, 7); g.fill();
+      if (n > 84){
+        g.fillStyle='#e9a878';
+        g.beginPath(); g.arc(cx + cell*0.06, cy - cell*0.14, rad*0.42, 0, 7); g.fill();
+      }
     }
   }
-  // shadowed rows for depth
-  g.fillStyle='rgba(0,0,0,.30)'; g.fillRect(x0, y0, w, Math.max(2,standsH*0.22));
+  // depth: rows darken toward the back, plus atmospheric haze
+  const haze = g.createLinearGradient(0, y0, 0, y0+standsH);
+  haze.addColorStop(0,'rgba(6,10,14,.62)');
+  haze.addColorStop(0.45,'rgba(6,10,14,.26)');
+  haze.addColorStop(1,'rgba(6,10,14,.06)');
+  g.fillStyle = haze; g.fillRect(x0, y0, w, standsH);
+  g.fillStyle='rgba(255,225,170,.05)'; g.fillRect(x0, y0, w, Math.max(2,standsH*0.18));
+
   // advertising boards along the top of the wall
   const bh = Math.max(6, Math.round(standsH*0.30));
   const boards = ['#1d3a6e','#f47b20','#e8ecdf','#20315c','#c8a02a'];
   let i = 0;
   for (let bx = -(((G.camX*PPY)%150)) - 150; bx < w+150; bx += 150){
-    g.fillStyle = boards[i++ % boards.length];
+    const bc = boards[i++ % boards.length];
+    const bgd = g.createLinearGradient(0, y0+standsH-bh, 0, y0+standsH);
+    bgd.addColorStop(0, sh(bc,.16)); bgd.addColorStop(1, sh(bc,-.30));
+    g.fillStyle = bgd;
     g.fillRect(bx, y0+standsH-bh, 138, bh);
-    g.fillStyle = 'rgba(0,0,0,.35)';
-    g.fillRect(bx+8, y0+standsH-bh+2, 52, Math.max(2, bh-5));
+    g.fillStyle = 'rgba(255,255,255,.10)';
+    g.fillRect(bx, y0+standsH-bh, 138, 1);
+    g.fillStyle = 'rgba(0,0,0,.30)';
+    g.beginPath();
+    if (g.roundRect) g.roundRect(bx+10, y0+standsH-bh+3, 50, Math.max(2, bh-7), 2);
+    else g.rect(bx+10, y0+standsH-bh+3, 50, Math.max(2, bh-7));
+    g.fill();
   }
+
   // sideline strip: painted apron with crew, coaches and subs standing on it
   const apY = y0 + standsH, apH = h - standsH;
-  g.fillStyle='#4a5a3a'; g.fillRect(x0, apY, w, apH);
-  g.fillStyle='#3c4a30'; g.fillRect(x0, apY, w, Math.max(2, Math.round(apH*0.18)));
+  const apg = g.createLinearGradient(0, apY, 0, apY+apH);
+  apg.addColorStop(0,'#3f5133'); apg.addColorStop(0.3,'#4a5a3a'); apg.addColorStop(1,'#38452b');
+  g.fillStyle = apg; g.fillRect(x0, apY, w, apH);
+  g.fillStyle='rgba(0,0,0,.22)'; g.fillRect(x0, apY, w, Math.max(2, Math.round(apH*0.16)));
   const figs = ['#1d3a6e','#f47b20','#e8ecdf','#20315c','#c8a02a','#2b4f8a','#8a3f2a'];
   const fw = Math.max(3, Math.round(apH*0.30)), fh = Math.round(apH*0.72);
   let k = 0;
@@ -621,14 +949,16 @@ function drawCrowd(x0,y0,w,h){
     if (n < 18) continue;
     const c = figs[n % figs.length];
     const bx2 = Math.round(fx2), by2 = Math.round(apY + apH*0.30);
-    g.fillStyle = c;
-    g.fillRect(bx2, by2, fw, fh*0.58);
-    g.fillStyle = 'rgba(0,0,0,.55)';
-    g.fillRect(bx2, by2+fh*0.58, fw, fh*0.42);
-    g.fillStyle = (n%3===0) ? '#f2f4ef' : c;
-    g.fillRect(bx2, Math.round(by2-fh*0.22), fw, Math.max(2, Math.round(fh*0.26)));
-    g.fillStyle='rgba(0,0,0,.30)';
-    g.fillRect(bx2, Math.round(by2+fh), fw+2, Math.max(1,Math.round(apH*0.10)));
+    const bodyG = g.createLinearGradient(bx2, by2, bx2, by2+fh);
+    bodyG.addColorStop(0, sh(c,.10)); bodyG.addColorStop(1, sh(c,-.42));
+    g.fillStyle = bodyG;
+    g.beginPath(); g.ellipse(bx2+fw*0.5, by2+fh*0.30, fw*0.56, fh*0.32, 0, 0, 7); g.fill();
+    g.fillStyle = 'rgba(0,0,0,.34)';
+    g.beginPath(); g.ellipse(bx2+fw*0.5, by2+fh*0.70, fw*0.50, fh*0.26, 0, 0, 7); g.fill();
+    g.fillStyle = (n%3===0) ? '#f2f4ef' : sh(c,.18);
+    g.beginPath(); g.arc(bx2+fw*0.5, by2-fh*0.10, Math.max(1.5, fw*0.44), 0, 7); g.fill();
+    g.fillStyle='rgba(0,0,0,.26)';
+    g.beginPath(); g.ellipse(bx2+fw*0.5, by2+fh*0.98, fw*0.70, Math.max(1, apH*0.10), 0, 0, 7); g.fill();
   }
 }
 
@@ -640,52 +970,85 @@ function drawPitch(){
   const span = w/PPX;
   const lo = G.camX - span*0.5, hi = G.camX + span*0.5;
 
-  g.fillStyle='#0a0e10'; g.fillRect(0,0,w,h);
+  g.fillStyle='#080c0e'; g.fillRect(0,0,w,h);
   drawCrowd(0, L.hud, w, L.crowd);
 
-  // turf + mow stripes
-  g.fillStyle='#648f3f'; g.fillRect(0, top, w, band);
-  const a = Math.floor(lo/10)*10 - 10, b = Math.ceil(hi/10)*10 + 10;
-  g.fillStyle='#547f30';
-  for (let yd=a; yd<b; yd+=10){
-    if ((Math.round(yd/5)%2)===0) g.fillRect(fx(yd), top, 5*PPX+1, band);
+  // ---- turf: lit far side falling off toward the near boundary
+  const tg = g.createLinearGradient(0, top, 0, top+band);
+  tg.addColorStop(0, '#7dab50');
+  tg.addColorStop(0.09, '#6f9d47');
+  tg.addColorStop(0.52, '#608e3c');
+  tg.addColorStop(1, '#4b7430');
+  g.fillStyle = tg; g.fillRect(0, top, w, band);
+
+  // ---- mow pattern: broad 5-yard bands, then a faint per-yard stripe
+  const a = Math.floor(lo/5)*5 - 5, b = Math.ceil(hi/5)*5 + 5;
+  const bandGrad = g.createLinearGradient(0, top, 0, top+band);
+  bandGrad.addColorStop(0, 'rgba(255,255,255,.085)');
+  bandGrad.addColorStop(0.55, 'rgba(255,255,255,.040)');
+  bandGrad.addColorStop(1, 'rgba(0,0,0,.05)');
+  g.fillStyle = bandGrad;
+  for (let yd=a; yd<b; yd+=5){
+    if ((Math.round(yd/5)%2)===0) g.fillRect(Math.round(fx(yd)), top, Math.round(5*PPX)+1, band);
   }
-  // end zones
-  g.fillStyle='#20315c';
-  g.fillRect(fx(0), top, Math.max(0, fx(10)-fx(0)), band);
-  g.fillRect(fx(110), top, Math.max(0, fx(120)-fx(110)), band);
-  // yard lines
+  g.fillStyle = 'rgba(255,255,255,.022)';
+  for (let yd=Math.floor(lo); yd<=hi; yd++){
+    if ((yd%2)===1) g.fillRect(Math.round(fx(yd)), top, Math.max(1, Math.round(PPX)), band);
+  }
+  // faint turf grain so the green is not a flat slab
+  g.fillStyle = 'rgba(0,0,0,.030)';
+  for (let x=(Math.round(fx(lo))%7+7)%7; x<w; x+=7) g.fillRect(x, top, 1, band);
+
+  // ---- end zones
+  const ez0 = Math.max(0, fx(10)-fx(0)), ez1 = fx(120)-fx(110);
+  const ezg = g.createLinearGradient(0, top, 0, top+band);
+  ezg.addColorStop(0, 'rgba(255,255,255,.16)');
+  ezg.addColorStop(1, 'rgba(0,0,0,.12)');
+  g.fillStyle = '#1e2f57';
+  g.fillRect(fx(0), top, Math.max(0, ez0), band);
+  g.fillRect(fx(110), top, Math.max(0, ez1), band);
+  g.fillStyle = ezg;
+  g.fillRect(fx(0), top, Math.max(0, ez0), band);
+  g.fillRect(fx(110), top, Math.max(0, ez1), band);
+
+  // ---- yard lines (major crisp, minor soft) with a light bloom
   for (let yd=0; yd<=120; yd+=5){
-    if (yd<0||yd>120) continue;
     const x = Math.round(fx(yd));
-    if (x < -3 || x > w+3) continue;
-    g.fillStyle = (yd%10===0) ? 'rgba(255,255,255,.95)' : 'rgba(255,255,255,.5)';
-    g.fillRect(x, top, yd%10===0?2:1, band);
+    if (x < -4 || x > w+4) continue;
+    const major = (yd%10===0);
+    if (major){ g.fillStyle='rgba(255,255,255,.10)'; g.fillRect(x-1, top, 4, band); }
+    g.fillStyle = major ? 'rgba(255,255,255,.92)' : 'rgba(255,255,255,.44)';
+    g.fillRect(x, top, major?2:1, band);
   }
   // hash marks
-  g.fillStyle='rgba(255,255,255,.72)';
+  g.fillStyle = 'rgba(255,255,255,.68)';
   for (let yd=Math.floor(lo); yd<=hi; yd++){
     const x = fx(yd);
     if (x<-4||x>w+4) continue;
     g.fillRect(x, top+band*0.405, 3, 2);
     g.fillRect(x, top+band*0.578, 3, 2);
   }
-  // yard numbers, mirrored to both sidelines
-  const nf = Math.max(8, Math.round(band*0.078));
-  g.font='900 '+nf+'px ui-monospace,Menlo,monospace';
+
+  // ---- painted yard numbers, soft white
+  const nf = Math.max(9, Math.round(band*0.082));
+  g.font = '800 ' + nf + 'px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif';
   g.textAlign='center'; g.textBaseline='middle';
-  const tickW = Math.max(1, Math.round(nf*0.11)), tickH = Math.max(3, Math.round(nf*0.42));
+  const tickW = Math.max(1, Math.round(nf*0.115)), tickH = Math.max(3, Math.round(nf*0.40));
   const drawNum = (num, x, yy, flip) => {
     const nw = g.measureText(num).width;
-    g.fillStyle='rgba(255,255,255,.9)';
     g.save();
-    if (flip){ g.translate(x, yy); g.rotate(Math.PI); g.fillText(num, 0, 0); g.restore(); }
-    else { g.restore(); g.fillText(num, x, yy); }
+    if (flip){ g.translate(x, yy); g.rotate(Math.PI); }
+    else { g.translate(x, yy); }
+    g.fillStyle='rgba(0,0,0,.10)';
+    g.fillText(num, 1.2, 1.2);
+    g.fillStyle='rgba(255,255,255,.86)';
+    g.fillText(num, 0, 0);
+    g.restore();
     const gap = nw/2 + nf*0.30;
     for (const sgn of [-1,1]){
       const tx = Math.round(x + sgn*gap);
       const ty0 = Math.round(yy - tickH/2);
-      g.fillStyle='rgba(255,255,255,.9)';
+      g.fillStyle='rgba(255,255,255,.80)';
       g.fillRect(tx, ty0, tickW, tickH);
     }
   };
@@ -696,81 +1059,100 @@ function drawPitch(){
     drawNum(num, x, top+band*0.19, false);
     if (band*0.19 > 26) drawNum(num, x, top+band*0.81, true);
   }
-  // end zone lettering
-  g.font='900 '+Math.max(8,Math.round(band*0.09))+'px ui-monospace,Menlo,monospace';
-  g.fillStyle='rgba(255,255,255,.75)';
-  [['GRID',5],['IRON',115]].forEach(([txt,yd],k)=>{
+
+  // ---- end zone lettering
+  g.font='800 '+Math.max(9,Math.round(band*0.092))+'px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif';
+  g.fillStyle='rgba(255,255,255,.70)';
+  [['GRID',5],['IRON',115]].forEach(([txt,yd])=>{
     const x=fx(yd); if (x<-40||x>w+40) return;
     g.save(); g.translate(x, top+band*0.5); g.rotate(-Math.PI/2);
     g.fillText(txt,0,0); g.restore();
   });
-  // shading under the stands
-  const sh = g.createLinearGradient(0, top, 0, top+band*0.22);
-  sh.addColorStop(0,'rgba(0,0,0,.22)'); sh.addColorStop(1,'rgba(0,0,0,0)');
-  g.fillStyle = sh; g.fillRect(0, top, w, band*0.22);
-  // sidelines
-  g.fillStyle='#eef0e6';
-  g.fillRect(0, top-3, w, 3);
+
+  // ---- shading under the stands
+  const shd = g.createLinearGradient(0, top, 0, top+band*0.24);
+  shd.addColorStop(0,'rgba(0,0,0,.26)'); shd.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle = shd; g.fillRect(0, top, w, band*0.24);
+
+  // ---- sidelines: crisp white stripe with a shadow beneath
+  g.fillStyle='rgba(0,0,0,.22)';
+  g.fillRect(0, top+3, w, 2);
+  g.fillStyle='#f3f7ec';
+  g.fillRect(0, top, w, 3);
+  g.fillStyle='rgba(255,255,255,.28)';
+  g.fillRect(0, top-2, w, 2);
+  g.fillStyle='rgba(0,0,0,.30)';
+  g.fillRect(0, h-5, w, 1);
+  g.fillStyle='#f3f7ec';
   g.fillRect(0, h-4, w, 4);
 
-  // first down (yellow) + line of scrimmage (blue)
-  const yx = fx(G.first), lx = fx(G.los);
-  g.fillStyle='#f2e84a'; g.fillRect(Math.round(yx)-1, top, 3, band);
-  g.fillStyle='#3a4fd6'; g.fillRect(Math.round(lx)-1, top, 3, band);
+  // first down (yellow) + line of scrimmage (blue), with a soft bloom
+  const yx = Math.round(fx(G.first))-1, lx = Math.round(fx(G.los))-1;
+  g.fillStyle='rgba(242,232,74,.16)'; g.fillRect(yx-2, top, 7, band);
+  g.fillStyle='#f2e84a'; g.fillRect(yx, top, 3, band);
+  g.fillStyle='rgba(58,79,214,.16)'; g.fillRect(lx-2, top, 7, band);
+  g.fillStyle='#3a4fd6'; g.fillRect(lx, top, 3, band);
 
-  // down + distance tag parked next to the line of scrimmage
-  const tg = Math.max(1, Math.round(Math.min(G.toGo, 110-G.los)));
+  // down + distance painted next to the line of scrimmage
+  const tg2 = Math.max(1, Math.round(Math.min(G.toGo, 110-G.los)));
   const ords = ['1ST','2ND','3RD','4TH'];
-  const label = ords[Math.min(3,(G.down||1)-1)] + ' & ' + (G.first>=110?'GOAL':tg);
-  // painted straight on the turf, beige pixel letters like the game
-  g.font='900 '+Math.max(11,Math.round(band*0.17))+'px ui-monospace,Menlo,monospace';
+  const label = ords[Math.min(3,(G.down||1)-1)] + ' & ' + (G.first>=110?'GOAL':tg2);
+  g.font='900 '+Math.max(11,Math.round(band*0.165))+'px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif';
   const tw = g.measureText(label).width;
   const tx = clamp(Math.round(lx) + 14, 4, w-tw-6);
   const ty = Math.round(top + band*0.5);
   g.textAlign='left'; g.textBaseline='middle';
-  g.fillStyle='rgba(0,0,0,.32)'; g.fillText(label, tx+3, ty+3);
-  g.fillStyle='#e8dcc0'; g.fillText(label, tx, ty);
+  g.fillStyle='rgba(0,0,0,.26)'; g.fillText(label, tx+2, ty+2);
+  g.fillStyle='#e9dcc2'; g.fillText(label, tx, ty);
 
   // QB nameplate, bottom left
-  const nh = Math.max(14, Math.round(h*0.05));
-  g.fillStyle='rgba(0,0,0,.9)'; g.fillRect(0, h-nh, Math.min(w*0.42, 210), nh);
+  const nh = Math.max(17, Math.round(h*0.055));
+  const ng = g.createLinearGradient(0, h-nh, 0, h);
+  ng.addColorStop(0,'rgba(10,15,20,.86)'); ng.addColorStop(1,'rgba(6,10,14,.95)');
+  g.fillStyle = ng;
+  g.fillRect(0, h-nh, Math.min(w*0.44, 224), nh);
+  g.fillStyle='rgba(255,255,255,.10)';
+  g.fillRect(0, h-nh, Math.min(w*0.44, 224), 1);
   g.fillStyle='#ffe066'; g.textAlign='left';
-  g.font='900 '+Math.max(8,Math.round(nh*0.52))+'px ui-monospace,Menlo,monospace';
-  g.fillText('SKIPPER [QB]', 7, h-nh/2+1);
+  g.font='800 '+Math.max(9,Math.round(nh*0.50))+'px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif';
+  g.fillText('SKIPPER  QB', 9, h-nh/2+1);
 }
 
 // ---------- players ----------
 function drawPlayers(){
   const L = layout(), w = L.w, h = L.h, PPX = L.PPX;
-  const sprH = clamp(PPX*1.5, 14, 62);
+  const sprH = clamp(PPX*1.86, 18, 74);
   const order = G.ents.slice().sort((a,b)=>a.y-b.y);
 
   // route arrows first, under the players
   if (G.phase==='pre' && G.play && G.play.routes){
     const ROT = 'rgba(126,226,122,.95)';
-    const t = Math.max(2, Math.round(PPX*0.11));
-    const pxLine = (ax,ay,bx2,by2,col,th) => {
-      g.fillStyle = col;
-      const dx = bx2-ax, dy = by2-ay;
-      const n = Math.max(1, Math.ceil(Math.max(Math.abs(dx),Math.abs(dy))/(th*0.6)));
-      for (let i=0;i<=n;i++){
-        const x = Math.round(ax + dx*i/n), y = Math.round(ay + dy*i/n);
-        g.fillRect(x - (th>>1), y - (th>>1), th, th);
+    const t = Math.max(1.6, PPX*0.075);
+    const smooth = (pts) => {
+      g.lineCap = 'round'; g.lineJoin = 'round';
+      g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
+      for (let i=1;i<pts.length-1;i++){
+        const mx = (pts[i][0]+pts[i+1][0])*0.5, my = (pts[i][1]+pts[i+1][1])*0.5;
+        g.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
       }
+      const L2 = pts[pts.length-1];
+      g.lineTo(L2[0], L2[1]);
+      g.strokeStyle = 'rgba(126,226,122,.30)'; g.lineWidth = t*3.2; g.stroke();
+      g.strokeStyle = ROT; g.lineWidth = t; g.stroke();
     };
     G.play.routes.forEach((path,i)=>{
       const e = E('wr'+(i+1)); if (!e || !path || !path.length) return;
-      let lx=e.x, ly=e.y, px=sx(lx,ly), py=sy(lx,ly);
+      let lx=e.x, ly=e.y;
+      const pts = [[sx(lx,ly), sy(lx,ly)]];
       for (const p of path){
         lx+=p[0]; ly+=p[1];
-        const nx=sx(lx,ly), ny=sy(lx,ly);
-        pxLine(px,py,nx,ny,ROT,t);
-        px= nx; py= ny;
+        pts.push([sx(lx,ly), sy(lx,ly)]);
       }
+      smooth(pts);
       // arrow head
-      const X=sx(lx,ly), Y=sy(lx,ly), s=Math.max(4,sprH*0.42);
+      const X=sx(lx,ly), Y=sy(lx,ly), s=Math.max(4,sprH*0.30);
       g.fillStyle=ROT;
-      g.beginPath(); g.moveTo(X+s,Y); g.lineTo(X-s*0.7,Y-s*0.65); g.lineTo(X-s*0.7,Y+s*0.65); g.closePath(); g.fill();
+      g.beginPath(); g.moveTo(X+s*1.25,Y); g.lineTo(X-s*0.55,Y-s*0.80); g.lineTo(X-s*0.15,Y); g.lineTo(X-s*0.55,Y+s*0.80); g.closePath(); g.fill();
     });
   }
 
@@ -778,7 +1160,7 @@ function drawPlayers(){
     const X = sx(e.x,e.y), Y = sy(e.x,e.y);
     if (X < -30 || X > w+30) continue;
     const frame = e.moving>0.6 ? (Math.floor(performance.now()/110 + (e.x*3)) % 2) : 0;
-    drawSprite(X, Y, e.team, sprH, frame);
+    drawSprite(X, Y, e.team, sprH, frame, sprNumber(e));
     // receiver target badge
     if (e.team==='me' && e.role==='wr' && (G.phase==='pre' || G.carrier==='qb')){
       const r = Math.max(5, sprH*0.44);
@@ -814,6 +1196,34 @@ function drawPlayers(){
     g.fillStyle='#8d5a2f'; g.fillRect(X-bw/2, Y-bh/2, bw, bh);
     g.fillStyle='#fff'; g.fillRect(X-1, Y-bh/2, 2, bh);
     g.fillStyle='rgba(0,0,0,.35)'; g.fillRect(X-bw/2, Y+bh/2, bw, 1);
+  }
+
+  // throw arc preview while aiming
+  if (G.aim && G.phase==='live'){
+    const qb = E('qb'), tgt = E(G.aim.key);
+    if (qb && tgt){
+      const arc = G.aim.arc;
+      const N = 26;
+      g.strokeStyle='rgba(255,255,255,.85)'; g.lineWidth=2;
+      g.beginPath();
+      for (let i=0;i<=N;i++){
+        const t = i/N;
+        const bx = qb.x + (tgt.x-qb.x)*t;
+        const by = qb.y + (tgt.y-qb.y)*t;
+        const z  = Math.sin(t*Math.PI)*(0.6 + arc*3.4);
+        const px = sx(bx,by), py = sy(bx,by) - z*sprH*0.13;
+        i? g.lineTo(px,py) : g.moveTo(px,py);
+      }
+      g.stroke();
+      // target reticle
+      const ex = sx(tgt.x,tgt.y), ey = sy(tgt.x,tgt.y);
+      g.strokeStyle='rgba(255,255,255,.9)'; g.lineWidth=2;
+      g.beginPath(); g.arc(ex, ey, sprH*0.55, 0, 7); g.stroke();
+      g.fillStyle='#fff';
+      g.font='900 '+Math.round(sprH*0.36)+'px ui-monospace,monospace';
+      g.textAlign='center';
+      g.fillText(arc>0.7?'LOB':arc>0.35?'ARC':'ROPE', ex, ey - sprH*0.85);
+    }
   }
 
   // drag marker
