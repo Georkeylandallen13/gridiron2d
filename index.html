@@ -147,16 +147,17 @@ function align(){
 const E = k => G.ents.find(e=>e.key===k);
 const carrier = () => G.carrier ? E(G.carrier) : null;
 
+// retro bowl framing: the field runs up the screen, you snap near the bottom
 function layout(){
   const w = innerWidth, h = innerHeight;
-  const top = 30, bottom = h - 44;
-  PPY = (bottom - top) / 34;            // 40 yards of width on screen
-  G.viewY = (bottom - top) / PPY;
-  return { w:w, h:h, top:top, bottom:bottom, fieldH:bottom-top };
+  PPY = Math.max(8, h / 30);
+  return { w:w, h:h, ox:w*0.5, oy:h*0.80 };
 }
+function sx(x,y){ return layout().ox + (y - G.camY) * PPY; }
+function sy(x,y){ return layout().oy - (x - G.camX) * PPY; }
 function fieldFromScreen(px,py){
   const L = layout();
-  return { x: G.cam + px/PPY, y: (G.camY||0) + (py - L.top)/PPY };
+  return { x: G.camX + (L.oy - py)/PPY, y: G.camY + (px - L.ox)/PPY };
 }
 
 cv.addEventListener('pointerdown', ev=>{
@@ -366,13 +367,13 @@ function stepSim(dt){
   if (G.phase==='live'){ G.clock = Math.max(0, G.clock-dt); G.playT = (G.playT||0)+dt; }
   if (G.phase==='pre' || G.phase==='live'){
     const c = carrier() || E('qb');
-    const focus = c ? c.x : G.los;
-    const viewYd = innerWidth / PPY;
-    G.cam += ((focus - viewYd*0.42) - G.cam)*Math.min(1, dt*4.5);
-    G.cam = clamp(G.cam, -4, Math.max(0, FLEN - viewYd*0.7));
-    const fy0 = c ? c.y : FW/2;
-    const showY = G.viewY || 40;
-    G.camY = clamp(fy0 - showY*0.5, -1, Math.max(0, FW - showY));
+    const tx0 = c ? c.x : G.los;
+    const ty0 = c ? c.y : FW/2;
+    const halfW = (layout().w/2)/PPY;
+    G.camX += (tx0 - 3 - G.camX)*Math.min(1, dt*4.5);
+    G.camX = clamp(G.camX, -4, FLEN);
+    G.camY += (ty0 - G.camY)*Math.min(1, dt*5);
+    G.camY = clamp(G.camY, 0, FW);
   }
   if (G.phase==='live'){
     routesAI(dt); defenseAI(dt);
@@ -410,53 +411,56 @@ function stepSim(dt){
 }
 
 function drawPitch(){
-  const L = layout(), w = L.w, h = L.h, top = L.top, bottom = L.bottom, fieldH = L.fieldH;
-  g.fillStyle='#0b1410'; g.fillRect(0,0,w,h);
-  const ppy = PPY;
-  const fx = x => (x - G.cam)*ppy;
-  const fy = y => top + (y - (G.camY||0))*ppy;
-  for (let yd=0; yd<FLEN; yd+=5){
-    g.fillStyle = (Math.floor(yd/5)%2)? '#1b7a4b' : '#176b42';
-    g.fillRect(fx(yd), top, ppy*5+1, fieldH);
+  const L = layout(), w = L.w, h = L.h;
+  g.fillStyle='#0c1510'; g.fillRect(0,0,w,h);
+  const Xl = sx(0,0),  Xr = sx(0,FW);
+  const Yt = sy(FLEN,0), Yb = sy(0,0);
+  for (let yd=0; yd<FLEN-1; yd+=5){
+    g.fillStyle = (Math.floor(yd/5)%2)? '#2c9c56' : '#26894b';
+    const a = sy(yd+5,0), b = sy(yd,0);
+    g.fillRect(Xl, a, Xr-Xl, (b-a)+1);
   }
-  g.fillStyle='rgba(22,46,92,.8)';
-  g.fillRect(fx(0), top, ppy*10, fieldH);
-  g.fillRect(fx(110), top, ppy*10, fieldH);
-  g.fillStyle='rgba(255,255,255,.75)';
-  g.font='bold '+Math.round(fieldH*0.055)+'px ui-monospace,monospace';
-  g.textAlign='center'; g.textBaseline='middle';
-  for (const z of [5,115]){
-    g.save(); g.translate(fx(z),(top+bottom)/2); g.rotate(Math.PI/2);
-    g.fillText('GRIDIRON',0,0); g.restore();
-  }
+  g.fillStyle='#16356b';
+  g.fillRect(Xl, sy(10,0), Xr-Xl, sy(0,0)-sy(10,0));
+  g.fillRect(Xl, sy(FLEN,0), Xr-Xl, sy(110,0)-sy(FLEN,0));
   for (let yd=10; yd<=110; yd+=5){
     const big = (yd-10)%10===0;
-    g.fillStyle = big? 'rgba(255,255,255,.9)' : 'rgba(255,255,255,.45)';
-    g.fillRect(fx(yd), top, big?2:1, fieldH);
+    g.fillStyle = big? 'rgba(255,255,255,.92)' : 'rgba(255,255,255,.5)';
+    g.fillRect(Xl, sy(yd,0), Xr-Xl, big?2:1);
   }
-  g.fillStyle='rgba(255,255,255,.35)';
-  for (let yd=10; yd<=110; yd++){ g.fillRect(fx(yd), fy(FW/2-3), 3, 1); g.fillRect(fx(yd), fy(FW/2+3), 3, 1); }
-  g.fillStyle='rgba(255,255,255,.8)';
-  g.font='bold '+Math.round(fieldH*0.05)+'px ui-monospace,monospace';
+  g.fillStyle='rgba(255,255,255,.5)';
+  for (let yd=10; yd<=110; yd++){
+    g.fillRect(sx(yd,FW/2-3), sy(yd,0), 5, 1);
+    g.fillRect(sx(yd,FW/2+3), sy(yd,0), 5, 1);
+  }
+  g.fillStyle='rgba(255,255,255,.88)';
+  g.font='bold '+Math.round(PPY*0.85)+'px ui-monospace,monospace';
+  g.textAlign='center'; g.textBaseline='middle';
   for (let yd=20; yd<=100; yd+=10){
     const n = yd<=60 ? yd-10 : 110-yd;
     if (n<=0) continue;
-    g.fillText(String(n), fx(yd), fy(FW*0.2));
-    g.fillText(String(n), fx(yd), fy(FW*0.8));
+    g.fillText(String(n), sx(yd,FW*0.14), sy(yd,0));
+    g.fillText(String(n), sx(yd,FW*0.86), sy(yd,0));
   }
-  g.fillStyle='#ffd400'; g.fillRect(fx(G.first), top, 2, fieldH);
-  g.fillStyle='#2b6cff'; g.fillRect(fx(G.los), top, 2, fieldH);
+  g.fillStyle='rgba(255,255,255,.8)';
+  g.font='bold '+Math.round(PPY*0.7)+'px ui-monospace,monospace';
+  g.fillText('GRIDIRON', sx(5,FW/2), sy(5,0));
+  g.fillText('HOME', sx(114,FW/2), sy(114,0));
+  g.strokeStyle='#f4f7f2'; g.lineWidth=3;
+  g.strokeRect(Xl, Yt, Xr-Xl, Yb-Yt);
+  g.fillStyle='#2b6cff'; g.fillRect(Xl, sy(G.los,0), Xr-Xl, 2);
+  g.fillStyle='#ffd400'; g.fillRect(Xl, sy(G.first,0), Xr-Xl, 2);
 }
 
 function drawPlayers(){
-  const L = layout(), w = L.w, h = L.h, top = L.top;
+  const L = layout(), w = L.w, h = L.h;
   const ppy = PPY;
-  const fx = x => (x-G.cam)*ppy;
-  const fy = y => top + (y - (G.camY||0))*ppy;
-  const u = ppy/3.4;
+  const fx = (x,y) => sx(x,y);
+  const fy = (x,y) => sy(x,y);
+  const u = ppy/4.6;
   const order = G.ents.slice().sort((a,b)=>a.y-b.y);
   for (const e of order){
-    const X = fx(e.x), Y = fy(e.y);
+    const X = sx(e.x,e.y), Y = sy(e.x,e.y);
     if (X < -40 || X > w+40) continue;
     const me = e.team==='me';
     const body = me? '#2f7fe0' : '#e04a3a';
@@ -483,14 +487,14 @@ function drawPlayers(){
     }
   }
   if (G.ball.mode==='flight' || G.ball.mode==='held'){
-    const X = fx(G.ball.x), Y = fy(G.ball.y) - (G.ball.z||0)*2.1*u;
+    const X = sx(G.ball.x,G.ball.y), Y = sy(G.ball.x,G.ball.y) - (G.ball.z||0)*2.1*u;
     g.fillStyle='#8a5a2b';
     g.beginPath(); g.ellipse(X, Y, 5.2*u, 3.3*u, 0.5, 0, 7); g.fill();
     g.fillStyle='#fff'; g.fillRect(X-1.6*u, Y-0.7*u, 3.2*u, 1.4*u);
   }
   if (G.drag && G.phase==='live'){
     g.strokeStyle='rgba(22,224,163,.55)'; g.lineWidth=2;
-    g.beginPath(); g.arc(fx(G.drag.x), fy(G.drag.y), 15, 0, 7); g.stroke();
+    g.beginPath(); g.arc(sx(G.drag.x,G.drag.y), sy(G.drag.x,G.drag.y), 16, 0, 7); g.stroke();
   }
 }
 
@@ -543,7 +547,7 @@ function showSeason(head, reward){
 function newGame(mode){
   SV.mode = mode;
   G.poss='me'; G.down=1; G.toGo=10; G.los=75; G.first=85;
-  G.score={me:0,opp:0}; G.clock=120; G.lastTd=false; G.cam=55; G.drag=null;
+  G.score={me:0,opp:0}; G.clock=120; G.lastTd=false; G.cam=55; G.camX=71; G.camY=FW/2; G.drag=null;
   $('menu').style.display='none';
   startPlay();
   if (mode==='season') flash('WEEK '+SV.week);
