@@ -294,6 +294,7 @@ function startPlay(){
 function snap(){
   if (G.phase!=='pre') return;
   G.phase='live'; G.playT=0; sndSnap();
+  { const q=E('qb'); if (q){ q.dropTo=null; q.t0=0; q.vx=0; q.vy=0; } }
   $('snap').style.display='none'; $('aud').style.display='none';
   if (!G.play.wrs) { G.ball.carrier='rb'; G.carrier='rb'; }
   else { G.ball.carrier='qb'; G.carrier='qb'; }
@@ -485,13 +486,16 @@ function stepSim(dt){
     const c = carrier();
     if (c){
       if (G.drag) stepEnt(c, dt, G.drag.x, G.drag.y, true);
+      else if (G.carrier==='qb' && G.ball.mode==='held') stepEnt(c, dt, c.x, c.y, true);
       else stepEnt(c, dt, c.x + 3, c.y, true);
     }
     const qb = E('qb');
     if (qb && G.ball.mode==='held' && G.carrier==='qb' && !G.drag && G.play.wrs){
       if (!qb.t0) qb.t0 = 0;
       qb.t0 += dt;
-      if (qb.t0 < 1.1) stepEnt(qb, dt, qb.x - 1.2, qb.y, false);
+      if (qb.dropTo==null) qb.dropTo = qb.x - 1.6;
+      if (qb.t0 < 1.1 && qb.x > qb.dropTo + 1.1) stepEnt(qb, dt, qb.dropTo, qb.y, false);
+      else stepEnt(qb, dt, qb.x, qb.y, false);
     }
     for (const e of G.ents){
       if (e.key===G.carrier) continue;
