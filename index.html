@@ -63,6 +63,7 @@ const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(SV)); }
 const U = k => (SV.upg && SV.upg[k]) || 0;
 
 const YD = 11, FLEN = 120, FW = 53.3;
+let PPY = 10;   // pixels per yard, same on both axes
 let DPR = 1, VW = 800, VH = 400, SCALE = 1;
 
 const G = {
@@ -146,9 +147,16 @@ function align(){
 const E = k => G.ents.find(e=>e.key===k);
 const carrier = () => G.carrier ? E(G.carrier) : null;
 
+function layout(){
+  const w = innerWidth, h = innerHeight;
+  const top = 30, bottom = h - 44;
+  PPY = (bottom - top) / 34;            // 40 yards of width on screen
+  G.viewY = (bottom - top) / PPY;
+  return { w:w, h:h, top:top, bottom:bottom, fieldH:bottom-top };
+}
 function fieldFromScreen(px,py){
-  const r = cv.getBoundingClientRect();
-  return { x: G.cam + (px/r.width)*(VW/YD), y: (py/r.height)*FW };
+  const L = layout();
+  return { x: G.cam + px/PPY, y: (G.camY||0) + (py - L.top)/PPY };
 }
 
 cv.addEventListener('pointerdown', ev=>{
@@ -359,8 +367,12 @@ function stepSim(dt){
   if (G.phase==='pre' || G.phase==='live'){
     const c = carrier() || E('qb');
     const focus = c ? c.x : G.los;
-    G.cam += ((focus - (VW/YD)*0.42) - G.cam)*Math.min(1, dt*5);
-    G.cam = clamp(G.cam, 0, FLEN - VW/YD);
+    const viewYd = innerWidth / PPY;
+    G.cam += ((focus - viewYd*0.42) - G.cam)*Math.min(1, dt*4.5);
+    G.cam = clamp(G.cam, -4, Math.max(0, FLEN - viewYd*0.7));
+    const fy0 = c ? c.y : FW/2;
+    const showY = G.viewY || 40;
+    G.camY = clamp(fy0 - showY*0.5, -1, Math.max(0, FW - showY));
   }
   if (G.phase==='live'){
     routesAI(dt); defenseAI(dt);
@@ -398,12 +410,11 @@ function stepSim(dt){
 }
 
 function drawPitch(){
-  const w = cv.width/DPR, h = cv.height/DPR;
+  const L = layout(), w = L.w, h = L.h, top = L.top, bottom = L.bottom, fieldH = L.fieldH;
   g.fillStyle='#0b1410'; g.fillRect(0,0,w,h);
-  const top = 34, bottom = h - 46, fieldH = bottom-top;
-  const ppy = (w/YD)*(VW/w);
+  const ppy = PPY;
   const fx = x => (x - G.cam)*ppy;
-  const fy = y => top + (y/FW)*fieldH;
+  const fy = y => top + (y - (G.camY||0))*ppy;
   for (let yd=0; yd<FLEN; yd+=5){
     g.fillStyle = (Math.floor(yd/5)%2)? '#1b7a4b' : '#176b42';
     g.fillRect(fx(yd), top, ppy*5+1, fieldH);
@@ -438,12 +449,11 @@ function drawPitch(){
 }
 
 function drawPlayers(){
-  const w = cv.width/DPR, h = cv.height/DPR;
-  const top = 34, bottom = h-46, fieldH = bottom-top;
-  const ppy = (w/YD)*(VW/w);
+  const L = layout(), w = L.w, h = L.h, top = L.top;
+  const ppy = PPY;
   const fx = x => (x-G.cam)*ppy;
-  const fy = y => top + (y/FW)*fieldH;
-  const u = fieldH/30;
+  const fy = y => top + (y - (G.camY||0))*ppy;
+  const u = ppy/3.4;
   const order = G.ents.slice().sort((a,b)=>a.y-b.y);
   for (const e of order){
     const X = fx(e.x), Y = fy(e.y);
