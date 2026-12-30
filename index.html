@@ -199,15 +199,17 @@ cv.addEventListener('pointercancel', ()=>{ G.drag=null; });
 function throwTo(tgt){
   const qb = E('qb'); if (!qb) return;
   const d = Math.hypot(tgt.x-qb.x, tgt.y-qb.y);
-  const armErr = (Math.random()-0.5)*0.4*(1-U('arm')*0.1);
+  const press = Math.max(0, 2.6 - nearestOpp(qb));   // 0 clear ... 2.6 in his lap
+  const arms = nearestOpp(qb);   // kept for the readout
+  const armErr = (Math.random()-0.5)*(0.34 + press*0.34)*(1-U('arm')*0.1);
   const q = clamp(1 - Math.abs(armErr)*1.7, 0, 1);
   const dur0 = clamp(0.45 + d*0.03, 0.45, 1.35);
   const spread = (1-q)*1.8 + 0.35;
   const lead = dur0*0.6;
-  G.ball.mode='flight';
+  G.ball.mode='flight'; G.ball.swatted=false;
   G.ball.from = { x:qb.x, y:qb.y };
   G.ball.to = { x: tgt.x + tgt.vx*lead + rnd(-spread,spread), y: clamp(tgt.y + tgt.vy*lead + rnd(-spread,spread), 2, FW-2) };
-  G.ball.target = tgt.key; G.ball.t = 0; G.ball.q = q;
+  G.ball.target = tgt.key; G.ball.t = 0; G.ball.q = q; G.ball.press = press;
   G.ball.dur = clamp(0.45 + d*0.03, 0.45, 1.35);
   G.carrier = null; G.drag = null;
   sndThrow();
@@ -312,15 +314,28 @@ function endGame(){
   } else showMenu();
 }
 
+// real momentum: nobody changes direction on a coin flip, the faster you are the wider the arc
 function stepEnt(e, dt, tx, ty, sprint){
   const boost = 1 + ((e.team==='me')?U('spd'):U('tkl')*0.6)*0.02;
-  const spd = e.spd * (sprint?1.28:1) * boost;
+  const heavy = (e.role==='ol'||e.role==='dl') ? 0.86 : 1;
+  const top = e.spd * (sprint?1.26:1) * boost * heavy;
   const dx = tx-e.x, dy = ty-e.y, l = Math.hypot(dx,dy);
-  if (l>0.05){ e.vx += (dx/l)*spd*dt*8; e.vy += (dy/l)*spd*dt*8; }
+  const s0 = Math.hypot(e.vx,e.vy);
+  if (l>0.06){
+    const want = Math.atan2(dy/l, dx/l);
+    const have = s0>0.15 ? Math.atan2(e.vy,e.vx) : want;
+    let diff = want-have; while(diff>Math.PI) diff-=2*Math.PI; while(diff<-Math.PI) diff+=2*Math.PI;
+    // turning is cheapest standing still, brutal at a sprint
+    const maxTurn = (6.4 - Math.min(4.6, s0*0.42)) * dt;
+    const hd = have + clamp(diff, -maxTurn, maxTurn);
+    const accel = (l>2.2? 22 : 30) * dt * (heavy);
+    e.vx += Math.cos(hd)*accel; e.vy += Math.sin(hd)*accel;
+  }
   const s = Math.hypot(e.vx,e.vy);
-  if (s>spd){ e.vx=e.vx/s*spd; e.vy=e.vy/s*spd; }
-  const damp = Math.min(0.9, dt*6);
-  e.vx *= (1-damp); e.vy *= (1-damp);
+  if (s>top){ const k=top/s; e.vx*=k; e.vy*=k; }
+  // grass drag, sticky when slow, light at speed
+  const drag = 1 - Math.min(0.9, dt*(s<2.5 ? 4.2 : 1.15));
+  e.vx *= drag; e.vy *= drag;
   e.x = clamp(e.x + e.vx*dt, 0.5, FLEN-0.5);
   e.y = clamp(e.y + e.vy*dt, 1, FW-1);
   e.moving = Math.hypot(e.vx,e.vy);
@@ -349,17 +364,44 @@ function defenseAI(dt){
   const c = carrier() || E('qb');
   if (!c) return;
   for (const e of G.ents){
-    if (e.team!=='opp' || e.role==='cb') continue;
+    if (e.team!=='opp') continue;
+    if (e.role==='cb'){
+      // trail with a shrinking cushion, then drive on the break
+      const m = E(e.mark);
+      if (!m) continue;
+      const depth = Math.max(0, m.x - G.los);
+      const cushion = clamp(6.5 - depth*0.5, 0.6, 6.5);
+      const lead = G.ball.mode==='flight' ? 0.35 : 0.18;
+      e.tx = m.x + m.vx*lead - cushion*0.35;
+      e.ty = m.y + m.vy*lead;
+      continue;
+    }
+    if (e.role==='sf'){
+      // help over the top, then break on the ball
+      const deep = G.ents.filter(o=>o.team==='me' && o.role==='wr').sort((a,b)=>b.x-a.x)[0];
+      if (G.ball.mode==='flight'){ const t=E(G.ball.target); if(t){ e.tx=t.x; e.ty=t.y; } }
+      else if (deep){ e.tx = deep.x - 2.5; e.ty = FW/2 + (deep.y-FW/2)*0.7; }
+      continue;
+    }
     if (e.role==='dl'){
       const qb = E('qb');
-      if ((G.playT||0) < 1.5){ e.tx = e.x0 + 0.5; e.ty = e.y0; continue; }
+      // a blocker in your chest slows you until you shed him
+      let blocked = null;
+      for (const o of G.ents) if (o.team==='me' && o.role==='ol' && Math.hypot(o.x-e.x,o.y-e.y) < 1.9){ blocked = o; break; }
+      e.shed = (e.shed||0) + (blocked ? dt : -dt*1.6);
+      e.shed = clamp(e.shed, 0, 3);
+      const held = blocked && e.shed < 0.85;
+      if (e.role==='dl') e.free = !held;
+      if ((G.playT||0) < 0.6){ e.tx = e.x0 + 0.4; e.ty = e.y0; continue; }
+      if (held){ e.tx = e.x + (blocked.x-e.x)*0.2; e.ty = e.y + (blocked.y-e.y)*0.3; continue; }
       if (G.ball.mode==='held' && qb && G.carrier==='qb'){ e.tx = qb.x; e.ty = qb.y; }
-      else { e.tx = c.x; e.ty = c.y; }
+      else { e.tx = c.x + c.vx*0.3; e.ty = c.y + c.vy*0.3; }
     } else if (G.ball.mode==='flight'){
       const t = E(G.ball.target);
       e.tx = t ? t.x : c.x; e.ty = t ? t.y : c.y;
     } else if (G.carrier !== 'qb'){
-      e.tx = c.x; e.ty = c.y;
+      // pursuit angle, not his back
+      e.tx = c.x + c.vx*0.36; e.ty = c.y + c.vy*0.36;
     } else {
       e.tx = e.x0 + 1.5; e.ty = e.y0;
     }
@@ -371,7 +413,18 @@ function tackleCheck(){
   const c = carrier(); if (!c) return;
   // the pocket holds for a beat, then the rush gets home
   if (G.carrier==='qb' && (G.playT||0) < 2.2) return;
-  if (nearestOpp(c) < 1.05 + U('tkl')*0.05){
+  let near=null, nd=1e9;
+  for (const o of G.ents) if (o.team!==c.team){ const d=Math.hypot(o.x-c.x,o.y-c.y); if(d<nd){nd=d;near=o;} }
+  if (nd < 1.05 + U('tkl')*0.05){
+    // a back can run through an arm tackle, and the man who missed is out of the play for a beat
+    const brk = (c.role==='rb'?0.3:0.16) + (U('spd')*0.02);
+    if (Math.random() < brk && near){
+      near.tag = 0.55; near.x -= 0.35; c.vx *= 1.06;
+      G.shake = 0.35; sndHit();
+      flash('BROKEN TACKLE');
+      return;
+    }
+    G.shake = 0.5;
     sndHit(); endPlay(clamp(c.x,1,110), false);
   }
 }
@@ -409,13 +462,27 @@ function stepSim(dt){
       G.ball.x = G.ball.from.x + (G.ball.to.x-G.ball.from.x)*t;
       G.ball.y = G.ball.from.y + (G.ball.to.y-G.ball.from.y)*t;
       G.ball.z = Math.sin(t*Math.PI)*(1.1 + G.ball.dur*1.2);
-      if (t>=1) resolveCatch();
+      // a body in the flight lane can bat it down or take it
+      if (!G.ball.swatted && t>0.25 && t<0.92){
+        for (const o of G.ents){
+          if (o.team!=='opp') continue;
+          if (Math.hypot(o.x-G.ball.x, o.y-G.ball.y) < 0.95){
+            G.ball.swatted = true;
+            const pick = Math.random() < 0.3;
+            if (pick){ sndCatch(); flash('INTERCEPTED'); G.ball.mode='dead'; G.down=5; endPlay(o.x,false); }
+            else { sndHit(); flash('BATTED DOWN'); G.ball.mode='dead'; endPlay(G.los,false); }
+            break;
+          }
+        }
+      }
+      if (G.ball.mode==='flight' && t>=1) resolveCatch();
     }
     if (G.ball.mode==='held' && c){ G.ball.x = c.x+0.45; G.ball.y = c.y; G.ball.z = 1.1; }
     const cc = carrier();
     if (cc && cc.x >= 110.2){ G.lastTd = true; endPlay(110, true); }
     else tackleCheck();
   }
+  if (G.shake) G.shake = Math.max(0, G.shake - dt*2.2);
   stepFlow(dt);
 }
 
@@ -730,6 +797,20 @@ function drawPlayers(){
   if (G.ball.mode==='flight' || G.ball.mode==='held'){
     const X = sx(G.ball.x,G.ball.y), Y = sy(G.ball.x,G.ball.y) - (G.ball.z||0)*(sprH*0.10);
     const bw = Math.max(3, sprH*0.30), bh = Math.max(2, sprH*0.19);
+    if (G.ball.mode==='flight'){
+      // shadow on the turf under the ball, and a trail behind it
+      const gy = sy(G.ball.x,G.ball.y);
+      g.fillStyle='rgba(0,0,0,.35)';
+      g.beginPath(); g.ellipse(X, gy, bw*0.75, bh*0.55, 0, 0, 7); g.fill();
+      if (!G.ball.tr) G.ball.tr = [];
+      G.ball.tr.push([X,Y]);
+      if (G.ball.tr.length>9) G.ball.tr.shift();
+      for (let i=0;i<G.ball.tr.length;i++){
+        const a = i/G.ball.tr.length;
+        g.fillStyle='rgba(255,240,200,'+(a*0.35).toFixed(2)+')';
+        g.fillRect(G.ball.tr[i][0]-bw*0.22, G.ball.tr[i][1]-bh*0.22, bw*0.45, bh*0.45);
+      }
+    } else if (G.ball.tr) G.ball.tr.length = 0;
     g.fillStyle='#8d5a2f'; g.fillRect(X-bw/2, Y-bh/2, bw, bh);
     g.fillStyle='#fff'; g.fillRect(X-1, Y-bh/2, 2, bh);
     g.fillStyle='rgba(0,0,0,.35)'; g.fillRect(X-bw/2, Y+bh/2, bw, 1);
@@ -746,8 +827,19 @@ function draw(){
   g.setTransform(DPR,0,0,DPR,0,0);
   const w = innerWidth, h = innerHeight;
   g.clearRect(0,0,w,h);
+  const sh = G.shake||0;
+  if (sh>0.01){ g.save(); g.translate((Math.random()-0.5)*sh*14, (Math.random()-0.5)*sh*10); }
+  else g.save();
   if (G.phase==='menu' || G.phase==='done'){ g.fillStyle='#0b1318'; g.fillRect(0,0,w,h); return; }
   drawPitch(); drawPlayers();
+  g.restore();
+  // sun wash + vignette, sells the stadium light
+  const gl = g.createLinearGradient(0,0,w,h*0.5);
+  gl.addColorStop(0,'rgba(255,236,190,.10)'); gl.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=gl; g.fillRect(0,0,w,h);
+  const vg = g.createRadialGradient(w/2,h*0.5,h*0.35,w/2,h*0.5,h*0.95);
+  vg.addColorStop(0,'rgba(0,0,0,0)'); vg.addColorStop(1,'rgba(0,0,0,.38)');
+  g.fillStyle=vg; g.fillRect(0,0,w,h);
 }
 
 function setHud(){
