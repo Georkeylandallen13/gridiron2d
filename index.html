@@ -16,7 +16,7 @@ canvas{display:block;width:100%;height:100%}
 .btn.pri{background:#16e0a3;color:#04231a;border-color:#16e0a3}
 #bar .btn{background:#000;color:#fff;border:2px solid #fff;border-radius:3px;padding:7px 10px;font:900 11px/1 ui-monospace,monospace;letter-spacing:.12em}
 #bar .btn.pri{background:#000;color:#ffe066;border-color:#ffe066}
-#msg{position:absolute;left:0;right:0;top:40%;text-align:center;font:900 28px/1 ui-monospace,monospace;color:#ffd76a;text-shadow:0 3px 0 rgba(0,0,0,.6);pointer-events:none;opacity:0;transition:opacity .18s}
+#msg{position:absolute;left:0;right:0;top:36%;text-align:center;font:900 clamp(22px,7vh,46px)/1 ui-monospace,monospace;letter-spacing:.08em;color:#e8dcc0;text-shadow:0 3px 0 #2a2418,3px 0 0 #2a2418,-3px 0 0 #2a2418,0 -3px 0 #2a2418;pointer-events:none;opacity:0;transition:opacity .18s}
 #menu{position:absolute;inset:0;background:linear-gradient(180deg,#0b1318,#0b1a16 60%,#07100d);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;color:#eaf6ff}
 #menu h1{margin:0;font:900 34px/1 ui-monospace,monospace;letter-spacing:.14em;color:#fff}
 #menu p{margin:0;font-size:12px;letter-spacing:.22em;color:#7fd0ff}
@@ -655,15 +655,14 @@ function drawPitch(){
   const tg = Math.max(1, Math.round(Math.min(G.toGo, 110-G.los)));
   const ords = ['1ST','2ND','3RD','4TH'];
   const label = ords[Math.min(3,(G.down||1)-1)] + ' & ' + (G.first>=110?'GOAL':tg);
-  g.font='900 '+Math.max(9,Math.round(band*0.082))+'px ui-monospace,Menlo,monospace';
-  const tw = g.measureText(label).width + 14;
-  const th = Math.max(15, Math.round(band*0.105));
-  const tx = clamp(Math.round(lx) + 9, 4, w-tw-4);
-  const ty = Math.round(top + band*0.665);
-  g.fillStyle='rgba(0,0,0,.92)'; g.fillRect(tx, ty, tw, th);
-  g.strokeStyle='#fff'; g.lineWidth=2; g.strokeRect(tx+1, ty+1, tw-2, th-2);
-  g.fillStyle='#fff'; g.textAlign='center';
-  g.fillText(label, tx+tw/2, ty+th/2+1);
+  // painted straight on the turf, beige pixel letters like the game
+  g.font='900 '+Math.max(11,Math.round(band*0.17))+'px ui-monospace,Menlo,monospace';
+  const tw = g.measureText(label).width;
+  const tx = clamp(Math.round(lx) + 14, 4, w-tw-6);
+  const ty = Math.round(top + band*0.5);
+  g.textAlign='left'; g.textBaseline='middle';
+  g.fillStyle='rgba(0,0,0,.32)'; g.fillText(label, tx+3, ty+3);
+  g.fillStyle='#e8dcc0'; g.fillText(label, tx, ty);
 
   // QB nameplate, bottom left
   const nh = Math.max(14, Math.round(h*0.05));
