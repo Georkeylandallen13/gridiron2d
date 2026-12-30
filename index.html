@@ -5,43 +5,54 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>GRIDIRON 2D</title>
 <style>
-html,body{margin:0;height:100%;background:#0d1418;overflow:hidden;-webkit-user-select:none;user-select:none;touch-action:none;font-family:ui-monospace,Menlo,monospace}
+html,body{margin:0;height:100%;background:#0d1418;overflow:hidden;-webkit-user-select:none;user-select:none;touch-action:none;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased}
 canvas{display:block;width:100%;height:100%}
-#hud{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:10px;padding:0 9px;box-sizing:border-box;background:#000;color:#fff;font:900 13px/1 'Courier New',ui-monospace,monospace;letter-spacing:.04em;pointer-events:none;height:6.8vh;min-height:24px;border-bottom:2px solid #000}
-#hud .box{background:none;border:0;border-radius:0;padding:0;color:#fff}
-#hud .me{color:#fff}#hud .op{color:#fff}#hud .sp{flex:1}
-#hud .mid{color:#fff}
+#hud{position:absolute;top:0;left:0;right:0;display:flex;align-items:stretch;gap:5px;padding:0 7px;box-sizing:border-box;background:linear-gradient(#131f29,#0a1116 62%,#070c10);color:#eef6fc;font:800 clamp(11px,3.1vh,17px)/1 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;letter-spacing:.03em;pointer-events:none;height:6.8vh;min-height:26px;border-bottom:1px solid rgba(126,180,215,.30);box-shadow:0 2px 12px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.07)}
+#hud .sp{flex:1}
+#hud .team{display:flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums}
+#hud .chip{width:3px;height:1.5em;border-radius:2px;flex:0 0 3px}
+#hud .chip.me{background:#ff8b3d;box-shadow:0 0 8px rgba(255,139,61,.85),0 0 2px rgba(255,139,61,1)}
+#hud .chip.op{background:#5f83e0;box-shadow:0 0 8px rgba(95,131,224,.85),0 0 2px rgba(95,131,224,1)}
+#hud .ab{font-size:.80em;font-weight:800;line-height:1;letter-spacing:.11em;color:#93b7d0}
+#hud .sc{font-size:1.26em;font-weight:900;line-height:1;letter-spacing:0;color:#fff;text-shadow:0 1px 6px rgba(150,205,255,.35)}
+#hud .clock{display:flex;align-items:center;gap:6px;margin:3px 0;padding:0 9px;box-sizing:border-box;background:linear-gradient(rgba(255,255,255,.10),rgba(255,255,255,.03));border:1px solid rgba(160,206,238,.26);border-radius:7px;box-shadow:inset 0 1px 0 rgba(255,255,255,.10),0 1px 4px rgba(0,0,0,.45)}
+#hud .qt{font-size:.72em;font-weight:800;line-height:1;letter-spacing:.13em;color:#8fb3cc}
+#hud .clk{font-size:1.26em;font-weight:900;line-height:1;letter-spacing:.01em;color:#fff;font-variant-numeric:tabular-nums;text-shadow:0 1px 8px rgba(150,205,255,.40)}
+#hud .dn{display:flex;align-items:center;margin:3px 0;padding:0 9px;box-sizing:border-box;font-size:.92em;font-weight:800;line-height:1;letter-spacing:.07em;color:#a9ffe0;white-space:nowrap;background:linear-gradient(rgba(22,224,163,.20),rgba(22,224,163,.05));border:1px solid rgba(22,224,163,.42);border-radius:7px;box-shadow:inset 0 1px 0 rgba(190,255,235,.18),0 0 10px rgba(22,224,163,.18)}
+#hud .box{background:none;border:0;padding:0;color:#fff}
 #bar{position:absolute;right:6px;bottom:calc(env(safe-area-inset-bottom) + 5px);display:flex;gap:5px}
-.btn{background:#16232c;color:#d7ecff;border:1px solid #2f4a5c;border-radius:10px;padding:12px 16px;font:800 15px/1 ui-monospace,monospace;letter-spacing:.06em}
+.btn{background:linear-gradient(#1d2f3d,#14222c);color:#e7f3ff;border:1px solid #3a5b72;border-radius:12px;padding:13px 17px;font:800 15px/1 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;letter-spacing:.03em;box-shadow:0 6px 14px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.10)}
 .btn.pri{background:#16e0a3;color:#04231a;border-color:#16e0a3}
-#bar .btn{background:#000;color:#fff;border:2px solid #fff;border-radius:3px;padding:7px 10px;font:900 11px/1 ui-monospace,monospace;letter-spacing:.12em}
+#bar .btn{background:linear-gradient(#1c2b38,#0e1a23);color:#fff;border:1px solid #4a6c85;border-radius:10px;padding:9px 13px;font:800 11px/1 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;letter-spacing:.06em;box-shadow:0 4px 10px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.10)}
 #bar .btn.pri{background:#000;color:#ffe066;border-color:#ffe066}
-#msg{position:absolute;left:0;right:0;top:36%;text-align:center;font:900 clamp(22px,7vh,46px)/1 ui-monospace,monospace;letter-spacing:.08em;color:#e8dcc0;text-shadow:0 3px 0 #2a2418,3px 0 0 #2a2418,-3px 0 0 #2a2418,0 -3px 0 #2a2418;pointer-events:none;opacity:0;transition:opacity .18s}
+#msg{position:absolute;left:0;right:0;top:31%;text-align:center;font:900 clamp(26px,7.8vh,56px)/1 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;letter-spacing:-.015em;text-transform:uppercase;background:linear-gradient(#ffffff 0%,#ffffff 34%,#fff0c4 58%,#ffc247 84%,#f09c22 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;filter:drop-shadow(0 2px 0 rgba(0,0,0,.72)) drop-shadow(0 0 6px rgba(0,0,0,.55)) drop-shadow(0 0 30px rgba(255,160,40,.5));pointer-events:none;opacity:0;transform:scale(.9);transition:opacity .14s ease-out,transform .18s cubic-bezier(.18,.9,.3,1.06)}
+#msg.on{opacity:1;transform:scale(1)}
+#msg::before{content:"";position:absolute;left:50%;top:52%;transform:translate(-50%,-50%);width:86%;height:150%;pointer-events:none;background:radial-gradient(closest-side,rgba(4,9,13,.30),rgba(4,9,13,.10) 60%,rgba(4,9,13,0) 84%)}
+#msg::after{content:"";display:block;width:44%;height:2px;margin:.34em auto 0;border-radius:2px;background:linear-gradient(90deg,rgba(255,255,255,0),#ffd479,rgba(255,255,255,0));box-shadow:0 0 12px rgba(255,196,90,.85)}
 #menu{position:absolute;inset:0;background:linear-gradient(180deg,#0b1318,#0b1a16 60%,#07100d);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;color:#eaf6ff}
-#menu h1{margin:0;font:900 34px/1 ui-monospace,monospace;letter-spacing:.14em;color:#fff}
+#menu h1{margin:0;font:900 36px/1 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;letter-spacing:.08em;color:#fff}
 #menu p{margin:0;font-size:12px;letter-spacing:.22em;color:#7fd0ff}
 .col{display:flex;flex-direction:column;gap:8px;width:min(420px,92%)}
 #season{display:none}
-.pl{display:flex;justify-content:space-between;background:#122029;border:1px solid #24404f;border-radius:8px;padding:10px 12px;font:700 13px/1 ui-monospace,monospace;color:#cfe8ff}
+.pl{display:flex;justify-content:space-between;background:#122029;border:1px solid #24404f;border-radius:10px;padding:10px 12px;font:700 13px/1 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#cfe8ff}
 .pl.on{border-color:#16e0a3;color:#16e0a3}
 </style>
 </head>
 <body>
 <canvas id="cv"></canvas>
 <div id="hud">
-  <div class="box">GRD <span class="me" id="me">0</span></div>
-  <div class="box">CPU <span class="op" id="op">0</span></div>
-  <div class="box sp"></div>
-  <div class="box mid" id="qtr">1ST QTR 2:00</div>
-  <div class="box sp"></div>
-  <div class="box" id="dn">1ST &amp; 10</div>
-  <div class="box" id="clk" style="display:none">2:00</div>
+  <div class="team"><i class="chip me"></i><span class="ab">GRD</span><b class="sc" id="me">0</b></div>
+  <div class="team"><i class="chip op"></i><span class="ab">CPU</span><b class="sc" id="op">0</b></div>
+  <div class="sp"></div>
+  <div class="clock"><span class="qt" id="qtr">1ST QTR</span><span class="clk" id="clk">2:00</span></div>
+  <div class="sp"></div>
+  <div class="dn" id="dn">1ST &amp; 10</div>
   <div class="box" id="coin" style="display:none">0 C</div>
 </div>
 <div id="bar"><div class="btn pri" id="snap">SNAP</div><div class="btn" id="aud">AUDIBLE</div></div>
 <div id="msg"></div>
 <div id="menu">
-  <h1>GRIDIRON</h1><p>2D FOOTBALL</p>
+  <h1>GRIDIRON</h1><p>2D FOOTBALL <span style="opacity:.55;font-weight:600">· build MOD2</span></p>
   <div class="col" id="main">
     <div class="btn pri" data-a="season">SEASON</div>
     <div class="btn" data-a="exhi">EXHIBITION</div>
@@ -1086,36 +1097,65 @@ function drawPitch(){
   g.fillStyle='#f3f7ec';
   g.fillRect(0, h-4, w, 4);
 
-  // first down (yellow) + line of scrimmage (blue), with a soft bloom
+  // first down (amber) + line of scrimmage (blue): hairline cores with a soft bloom
   const yx = Math.round(fx(G.first))-1, lx = Math.round(fx(G.los))-1;
-  g.fillStyle='rgba(242,232,74,.16)'; g.fillRect(yx-2, top, 7, band);
-  g.fillStyle='#f2e84a'; g.fillRect(yx, top, 3, band);
-  g.fillStyle='rgba(58,79,214,.16)'; g.fillRect(lx-2, top, 7, band);
-  g.fillStyle='#3a4fd6'; g.fillRect(lx, top, 3, band);
+  g.save();
+  g.globalCompositeOperation='lighter';
+  g.fillStyle='rgba(242,232,74,.055)'; g.fillRect(yx-3, top, 8, band);
+  g.fillStyle='rgba(90,120,255,.055)'; g.fillRect(lx-3, top, 8, band);
+  g.restore();
+  g.save();
+  g.shadowColor='rgba(255,240,110,.85)'; g.shadowBlur=6;
+  g.fillStyle='rgba(255,244,150,.55)'; g.fillRect(yx-1, top, 4, band);
+  g.restore();
+  g.fillStyle='#fffbe0'; g.fillRect(yx, top, 2, band);
+  g.save();
+  g.shadowColor='rgba(110,140,255,.85)'; g.shadowBlur=6;
+  g.fillStyle='rgba(120,150,255,.55)'; g.fillRect(lx-1, top, 4, band);
+  g.restore();
+  g.fillStyle='#d8e3ff'; g.fillRect(lx, top, 2, band);
 
-  // down + distance painted next to the line of scrimmage
+  // down + distance: broadcast bug riding the line of scrimmage
   const tg2 = Math.max(1, Math.round(Math.min(G.toGo, 110-G.los)));
   const ords = ['1ST','2ND','3RD','4TH'];
   const label = ords[Math.min(3,(G.down||1)-1)] + ' & ' + (G.first>=110?'GOAL':tg2);
-  g.font='900 '+Math.max(11,Math.round(band*0.165))+'px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif';
+  const fpx = Math.max(11, Math.min(15, Math.round(band*0.042)));
+  g.font='800 '+fpx+'px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif';
+  g.letterSpacing = (fpx*0.10).toFixed(2)+'px';
   const tw = g.measureText(label).width;
-  const tx = clamp(Math.round(lx) + 14, 4, w-tw-6);
-  const ty = Math.round(top + band*0.5);
+  const ph = fpx*1.78, padx = fpx*0.66;
+  const tx = 8;
+  const ty = Math.round(top + band*0.035);
+  g.letterSpacing='0px';
+  g.beginPath();
+  const rr = ph*0.30;
+  if (g.roundRect) g.roundRect(tx, ty, tw+padx*2, ph, rr);
+  else g.rect(tx, ty, tw+padx*2, ph);
+  g.fillStyle='rgba(8,13,19,.82)'; g.fill();
+  g.save();
+  g.shadowColor='rgba(255,205,90,.65)'; g.shadowBlur=8;
+  g.fillStyle='#ffd479'; g.fillRect(tx+1, ty+ph*0.18, 2, ph*0.64);
+  g.restore();
+  g.strokeStyle='rgba(255,225,150,.30)'; g.lineWidth=1;
+  g.strokeRect(tx+0.5, ty+0.5, tw+padx*2-1, ph-1);
   g.textAlign='left'; g.textBaseline='middle';
-  g.fillStyle='rgba(0,0,0,.26)'; g.fillText(label, tx+2, ty+2);
-  g.fillStyle='#e9dcc2'; g.fillText(label, tx, ty);
+  g.save();
+  g.shadowColor='rgba(255,215,120,.55)'; g.shadowBlur=5;
+  g.fillStyle='#fdf7ea'; g.fillText(label, tx+padx+5, ty+ph/2+0.5);
+  g.restore();
 
   // QB nameplate, bottom left
   const nh = Math.max(17, Math.round(h*0.055));
   const ng = g.createLinearGradient(0, h-nh, 0, h);
   ng.addColorStop(0,'rgba(10,15,20,.86)'); ng.addColorStop(1,'rgba(6,10,14,.95)');
   g.fillStyle = ng;
-  g.fillRect(0, h-nh, Math.min(w*0.44, 224), nh);
+  const plate = Math.max(2, Math.round(h*0.012));
+  g.fillRect(0, h-nh-plate, Math.min(w*0.44, 224), nh);
   g.fillStyle='rgba(255,255,255,.10)';
-  g.fillRect(0, h-nh, Math.min(w*0.44, 224), 1);
+  g.fillRect(0, h-nh-plate, Math.min(w*0.44, 224), 1);
   g.fillStyle='#ffe066'; g.textAlign='left';
   g.font='800 '+Math.max(9,Math.round(nh*0.50))+'px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif';
-  g.fillText('SKIPPER  QB', 9, h-nh/2+1);
+  g.fillText('SKIPPER  QB', 9, h-nh/2+1-plate);
 }
 
 // ---------- players ----------
@@ -1169,7 +1209,7 @@ function drawPlayers(){
       g.beginPath(); g.arc(X, cy, r, 0, 7); g.fill();
       g.strokeStyle='#fff'; g.lineWidth=2; g.stroke();
       g.fillStyle='#fff';
-      g.font='900 '+Math.round(r*1.25)+'px ui-monospace,Menlo,monospace';
+      g.font='900 '+Math.round(r*1.25)+'px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif';
       g.textAlign='center'; g.textBaseline='middle';
       g.fillText(String(e.num||1), X, cy+1);
     }
@@ -1220,7 +1260,7 @@ function drawPlayers(){
       g.strokeStyle='rgba(255,255,255,.9)'; g.lineWidth=2;
       g.beginPath(); g.arc(ex, ey, sprH*0.55, 0, 7); g.stroke();
       g.fillStyle='#fff';
-      g.font='900 '+Math.round(sprH*0.36)+'px ui-monospace,monospace';
+      g.font='900 '+Math.round(sprH*0.36)+'px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif';
       g.textAlign='center';
       g.fillText(arc>0.7?'LOB':arc>0.35?'ARC':'ROPE', ex, ey - sprH*0.85);
     }
@@ -1259,14 +1299,13 @@ function setHud(){
   const ord = ['1ST','2ND','3RD','4TH'][Math.min(3,(G.down||1)-1)];
   $('dn').textContent = ord.toLowerCase().replace(/^./,c=>c.toUpperCase()) + ' & ' + (G.first>=110 ? 'Goal' : togo);
   const m = Math.floor(G.clock/60), s = Math.floor(G.clock%60);
-  $('qtr').textContent = '1st Qtr  ' + m + ':' + String(s).padStart(2,'0');
   $('clk').textContent = m + ':' + String(s).padStart(2,'0');
   $('coin').textContent = '';
 }
 function flash(t){
-  const m = $('msg'); m.textContent = t; m.style.opacity = 1;
+  const m = $('msg'); m.textContent = String(t).toUpperCase(); m.classList.add('on');
   clearTimeout(flash._t);
-  flash._t = setTimeout(()=>{ m.style.opacity=0; }, 900);
+  flash._t = setTimeout(()=>{ m.classList.remove('on'); }, 1000);
 }
 
 function showMenu(){
