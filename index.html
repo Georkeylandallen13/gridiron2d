@@ -399,7 +399,11 @@ function routesAI(dt){
       if (m){ e.tx = m.x + 1.1; e.ty = m.y; }
     } else if (e.role==='ol'){
       const d = G.ents.filter(o=>o.role==='dl')[e.block];
-      if (d){ e.tx = clamp(d.x - 1.2, G.los - 1.6, G.los + 0.6); e.ty = d.y; }
+      if (d){
+        const tx0 = clamp(d.x - 1.2, G.los - 1.6, G.los + 0.6), ty0 = d.y;
+        if (Math.hypot(tx0-e.x, ty0-e.y) < 0.7){ e.tx = e.x; e.ty = e.y; }
+        else { e.tx = tx0; e.ty = ty0; }
+      }
     }
   }
 }
